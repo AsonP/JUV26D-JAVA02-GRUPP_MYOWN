@@ -1,0 +1,115 @@
+package se.grupp.nosqlsok.repository;
+
+import com.mongodb.client.MongoCollection;
+import com.mongodb.client.MongoDatabase;
+import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.IndexOptions;
+import com.mongodb.client.model.Indexes;
+import com.mongodb.client.model.Updates;
+import org.bson.Document;
+import org.bson.types.ObjectId;
+
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Lagrar dokument och deras chunks i två samlingar:
+ *   documents – en post per fil med metadata, hash och hela innehållet
+ *   chunks    – en post per textblock med text och embedding-vektor
+ */
+public class DocumentRepository {
+
+    private final MongoCollection<Document> documents;
+    private final MongoCollection<Document> chunks;
+
+    public DocumentRepository(MongoDatabase database) {
+        this.documents = database.getCollection("documents");
+        this.chunks = database.getCollection("chunks");
+        createIndexes();
+    }
+
+    private void createIndexes() {
+        documents.createIndex(Indexes.ascending("path"), new IndexOptions().unique(true));
+        documents.createIndex(Indexes.ascending("contentHash"));
+        chunks.createIndex(Indexes.ascending("documentId"));
+        // Fulltextindex med svensk ordstamning, så att "kanal" även hittar "kanalerna"
+        chunks.createIndex(Indexes.text("text"),
+                new IndexOptions().name("chunks_text").defaultLanguage("swedish"));
+    }
+
+    /** Tar bort alla dokument och chunks (inklusive vektorindexet) och skapar om de vanliga indexen. */
+    public void deleteAll() {
+        chunks.drop();
+        documents.drop();
+        createIndexes();
+    }
+
+    public long countDocuments() {
+        return documents.countDocuments();
+    }
+
+    public long countChunks() {
+        return chunks.countDocuments();
+    }
+
+    public Optional<Document> findByPath(String path) {
+        return Optional.ofNullable(documents.find(Filters.eq("path", path)).first());
+    }
+
+    public Optional<Document> findByHash(String contentHash) {
+        return Optional.ofNullable(documents.find(Filters.eq("contentHash", contentHash)).first());
+    }
+
+    /**
+     * Sparar en ny fil, eller ersätter innehåll och chunks för en befintlig.
+     *
+     * @param existing befintligt dokument för samma sökväg, eller null om filen är ny
+     */
+    public void save(Document existing, String path, String fileName, String content, String contentHash,
+                     List<String> chunkTexts, List<float[]> embeddings) {
+        Date now = new Date();
+        ObjectId documentId;
+
+        if (existing != null) {
+            documentId = existing.getObjectId("_id");
+            documents.updateOne(Filters.eq("_id", documentId), Updates.combine(
+                    Updates.set("content", content),
+                    Updates.set("contentHash", contentHash),
+                    Updates.set("chunkCount", chunkTexts.size()),
+                    Updates.set("updatedAt", now)));
+            chunks.deleteMany(Filters.eq("documentId", documentId));
+        } else {
+            Document document = new Document("path", path)
+                    .append("fileName", fileName)
+                    .append("content", content)
+                    .append("contentHash", contentHash)
+                    .append("chunkCount", chunkTexts.size())
+                    .append("importedAt", now)
+                    .append("updatedAt", now);
+            documents.insertOne(document);
+            documentId = document.getObjectId("_id");
+        }
+
+        List<Document> chunkDocuments = new ArrayList<>();
+        for (int i = 0; i < chunkTexts.size(); i++) {
+            chunkDocuments.add(new Document("documentId", documentId)
+                    .append("fileName", fileName)
+                    .append("chunkIndex", i)
+                    .append("text", chunkTexts.get(i))
+                    .append("embedding", toList(embeddings.get(i))));
+        }
+        if (!chunkDocuments.isEmpty()) {
+            chunks.insertMany(chunkDocuments);
+        }
+    }
+
+    private static List<Double> toList(float[] vector) {
+        List<Double> list = new ArrayList<>(vector.length);
+        for (float value : vector) {
+            list.add((double) value);
+        }
+        return list;
+    }
+}
