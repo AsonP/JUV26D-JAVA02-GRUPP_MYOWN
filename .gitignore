@@ -1,3 +1,6 @@
+### Hemligheter – får aldrig hamna i Git ###
+.env
+
 target/
 !.mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
