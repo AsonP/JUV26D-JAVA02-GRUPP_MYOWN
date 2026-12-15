@@ -48,11 +48,17 @@ public class FileImporter {
         this.cache = cache;
     }
 
-    public void importPath(String input) {
+    /**
+     * Importerar en fil eller alla filer i en katalog.
+     *
+     * @return sammanfattning av vad som hände med filerna (används också av testerna)
+     */
+    public ImportSummary importPath(String input) {
+        ImportSummary summary = new ImportSummary();
         String cleaned = input.strip().replace("\"", "");
         if (cleaned.isEmpty()) {
             System.out.println("Användning: import <fil eller katalog>");
-            return;
+            return summary;
         }
 
         Path path;
@@ -60,25 +66,27 @@ public class FileImporter {
             path = Path.of(cleaned);
         } catch (InvalidPathException e) {
             System.out.println("[FEL] Ogiltig sökväg: " + cleaned);
-            return;
+            summary.failed++;
+            return summary;
         }
         if (!Files.exists(path)) {
             System.out.println("[FEL] Sökvägen finns inte: " + cleaned);
-            return;
+            summary.failed++;
+            return summary;
         }
 
-        Summary summary = new Summary();
         if (Files.isDirectory(path)) {
             List<Path> files;
             try (Stream<Path> stream = Files.walk(path)) {
                 files = stream.filter(Files::isRegularFile).sorted().toList();
             } catch (IOException e) {
                 System.out.println("[FEL] Kunde inte läsa katalogen: " + e.getMessage());
-                return;
+                summary.failed++;
+                return summary;
             }
             if (files.isEmpty()) {
                 System.out.println("[INFO] Katalogen innehåller inga filer: " + cleaned);
-                return;
+                return summary;
             }
             for (Path file : files) {
                 importFile(file, summary);
@@ -88,9 +96,10 @@ public class FileImporter {
         }
         summary.print();
         updateCounters(summary);
+        return summary;
     }
 
-    private void importFile(Path file, Summary summary) {
+    private void importFile(Path file, ImportSummary summary) {
         String fileName = file.getFileName().toString();
 
         String extension = extensionOf(fileName);
@@ -176,7 +185,7 @@ public class FileImporter {
      * Räknare i Redis, och tömning av cachade sökresultat när databasen har ändrats.
      * Ett fel här ska inte stoppa importen.
      */
-    private void updateCounters(Summary summary) {
+    private void updateCounters(ImportSummary summary) {
         try {
             redis.incrBy("stats:documents_imported", summary.added + summary.updated);
             redis.incrBy("stats:chunks_imported", summary.chunks);
@@ -203,21 +212,5 @@ public class FileImporter {
         return parent == null || parent.getFileName() == null
                 ? p.getFileName().toString()
                 : parent.getFileName() + "/" + p.getFileName();
-    }
-
-    private static class Summary {
-        int added;
-        int updated;
-        int unchanged;
-        int duplicates;
-        int skipped;
-        int failed;
-        int chunks;
-
-        void print() {
-            System.out.printf("Klart: %d nya, %d uppdaterade, %d oförändrade, %d dubbletter, "
-                            + "%d överhoppade, %d fel. %d chunks sparade.%n",
-                    added, updated, unchanged, duplicates, skipped, failed, chunks);
-        }
     }
 }

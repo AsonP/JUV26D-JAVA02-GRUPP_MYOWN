@@ -55,7 +55,7 @@ public class CommandLoop {
         }
     }
 
-    /** Kör ett enskilt kommando, t.ex. "check" eller "import testdata/stader", och avsluta. */
+    /** Kör ett enskilt kommando, t.ex. "check" eller "import dokument/stader", och avsluta. */
     public void runOnce(String line) {
         execute(line);
     }
@@ -77,6 +77,7 @@ public class CommandLoop {
                 case "import" -> importer.importPath(argument);
                 case "search" -> fullTextSearch(argument);
                 case "vsearch" -> vectorSearch(argument);
+                case "hsearch" -> hybridSearch(argument);
                 case "history" -> printHistory();
                 case "stats" -> printStats();
                 case "reset" -> reset();
@@ -102,6 +103,7 @@ public class CommandLoop {
                   import <sökväg>   Importera en fil eller alla .txt/.md-filer i en katalog
                   search <ord>      Fulltextsökning (exakta ord, svensk ordstamning)
                   vsearch <fråga>   Vektorsökning (liknande innebörd)
+                  hsearch <fråga>   Hybridsökning (fulltext och vektor tillsammans)
                   history           Visa de senaste sökningarna
                   stats             Visa räknare och cachestatistik
                   reset             Ta bort alla dokument och chunks (t.ex. för att prova ny chunkstorlek)
@@ -127,6 +129,14 @@ public class CommandLoop {
                 ? " (ingen träff hade likhet över " + search.vectorMinScore() + ")"
                 : "";
         printOutcome(search.vector(query), "likhet", noHits);
+    }
+
+    private void hybridSearch(String query) throws Exception {
+        if (query.isBlank()) {
+            System.out.println("Användning: hsearch <fråga>");
+            return;
+        }
+        printOutcome(search.hybrid(query), "hybridpoäng", "");
     }
 
     private void printOutcome(SearchService.Outcome outcome, String scoreLabel, String noHitsDetail) {
@@ -186,6 +196,7 @@ public class CommandLoop {
         System.out.println("  importerade chunks:   " + counter(r, "stats:chunks_imported"));
         System.out.println("  fulltextsökningar:    " + counter(r, "stats:search_count"));
         System.out.println("  vektorsökningar:      " + counter(r, "stats:vsearch_count"));
+        System.out.println("  hybridsökningar:      " + counter(r, "stats:hsearch_count"));
         System.out.printf("  cache: %d träffar, %d missar%s%n", hits, misses,
                 total > 0 ? " (%d %% träffar)".formatted(Math.round(100.0 * hits / total)) : "");
     }

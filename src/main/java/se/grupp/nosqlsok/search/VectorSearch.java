@@ -1,5 +1,6 @@
 package se.grupp.nosqlsok.search;
 
+import com.mongodb.MongoCommandException;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import org.bson.Document;
@@ -73,7 +74,14 @@ public class VectorSearch {
         Document existing = findIndex();
         if (existing == null) {
             System.out.println("[INFO] Skapar vektorindex med " + dimensions + " dimensioner (görs bara en gång)…");
-            createIndex(dimensions);
+            try {
+                createIndex(dimensions);
+            } catch (MongoCommandException e) {
+                // Kan hända om indexet skapades samtidigt av en annan körning – då räcker det att vänta
+                if (!String.valueOf(e.getMessage()).contains("already exists")) {
+                    throw e;
+                }
+            }
         } else {
             checkDimensions(existing, dimensions);
         }

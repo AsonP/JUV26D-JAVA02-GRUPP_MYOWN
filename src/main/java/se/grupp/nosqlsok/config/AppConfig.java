@@ -38,6 +38,12 @@ public record AppConfig(
                 Double.parseDouble(env.get("VECTOR_MIN_SCORE", "0")));
     }
 
+    /** Samma inställningar men en annan databas, används av integrationstesterna. */
+    public AppConfig withDatabase(String database) {
+        return new AppConfig(mongoUser, mongoPassword, mongoHost, mongoPort, database, redisHost, redisPort,
+                ollamaUrl, embeddingModel, cacheTtlSeconds, chunkMaxWords, chunkOverlapWords, vectorMinScore);
+    }
+
     /** Anslutningssträng för Atlas Local, directConnection krävs för enskild nod. */
     public String mongoConnectionString() {
         return "mongodb://%s:%s@%s:%d/?directConnection=true&authSource=admin&serverSelectionTimeoutMS=5000"

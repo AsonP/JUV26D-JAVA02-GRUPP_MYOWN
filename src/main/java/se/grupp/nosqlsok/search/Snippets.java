@@ -1,5 +1,6 @@
 package se.grupp.nosqlsok.search;
 
+import java.util.Arrays;
 import java.util.Locale;
 
 /**
@@ -8,30 +9,21 @@ import java.util.Locale;
 final class Snippets {
 
     private static final int LENGTH = 180;
+    private static final int MIN_WORD_LENGTH = 4;
 
     private Snippets() {
     }
 
-    /** Utdrag runt det första sökordet som hittas i texten. */
+    /**
+     * Utdrag runt det viktigaste sökordet som hittas i texten.
+     *
+     * Orden i frågan prövas från längst till kortast, eftersom långa ord som
+     * "norrsken" säger mer om frågan än korta ord som "var", "kan" och "se".
+     * För varje ord prövas allt kortare ordstammar, så att "kanalerna" hittar "kanal".
+     */
     static String around(String text, String query) {
         String lower = text.toLowerCase(Locale.ROOT);
-        int position = -1;
-        for (String word : query.toLowerCase(Locale.ROOT).split("\\s+")) {
-            if (word.length() < 3) {
-                continue;
-            }
-            // Prova allt kortare ordstammar: "kanalerna" → "kanalern" → … → "kanal"
-            int minLength = Math.min(word.length(), 4);
-            for (int length = word.length(); length >= minLength; length--) {
-                int found = lower.indexOf(word.substring(0, length));
-                if (found >= 0) {
-                    if (position < 0 || found < position) {
-                        position = found;
-                    }
-                    break;
-                }
-            }
-        }
+        int position = findPosition(lower, query.toLowerCase(Locale.ROOT));
         if (position < 0) {
             return start(text);
         }
@@ -60,5 +52,25 @@ final class Snippets {
         }
         int space = text.lastIndexOf(' ', LENGTH);
         return text.substring(0, space > 0 ? space : LENGTH) + "…";
+    }
+
+    /** Position för det längsta sökord (eller dess stam) som finns i texten, annars -1. */
+    private static int findPosition(String lowerText, String lowerQuery) {
+        String[] words = lowerQuery.split("\\s+");
+        Arrays.sort(words, (a, b) -> b.length() - a.length());
+
+        for (String word : words) {
+            if (word.length() < MIN_WORD_LENGTH) {
+                continue;
+            }
+            // Prova allt kortare ordstammar: "kanalerna" → "kanalern" → … → "kanal"
+            for (int length = word.length(); length >= MIN_WORD_LENGTH; length--) {
+                int found = lowerText.indexOf(word.substring(0, length));
+                if (found >= 0) {
+                    return found;
+                }
+            }
+        }
+        return -1;
     }
 }

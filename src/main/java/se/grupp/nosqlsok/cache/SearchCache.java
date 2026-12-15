@@ -18,6 +18,7 @@ import java.util.Optional;
  * Nycklar:
  *   cache:search:<hash av frågan>   – fulltextresultat som JSON, TTL från .env
  *   cache:vsearch:<hash av frågan>  – vektorresultat som JSON, TTL från .env
+ *   cache:hsearch:<hash av frågan>  – hybridresultat som JSON, TTL från .env
  *   cache:qvec:<hash av frågan>     – frågans embedding-vektor, TTL 24 timmar
  *
  * Frågan normaliseras innan den hashas, så "Kanaler " och "kanaler" delar cachepost.
@@ -90,7 +91,7 @@ public class SearchCache {
      */
     public int clearResults() {
         int removed = 0;
-        for (String pattern : List.of("cache:search:*", "cache:vsearch:*")) {
+        for (String pattern : List.of("cache:search:*", "cache:vsearch:*", "cache:hsearch:*")) {
             String cursor = ScanParams.SCAN_POINTER_START;
             ScanParams params = new ScanParams().match(pattern).count(100);
             do {

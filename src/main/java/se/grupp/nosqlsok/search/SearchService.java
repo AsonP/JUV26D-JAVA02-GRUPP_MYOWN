@@ -18,9 +18,11 @@ public class SearchService {
 
     public static final int FULLTEXT_LIMIT = 5;
     public static final int VECTOR_LIMIT = 3;
+    public static final int HYBRID_LIMIT = 3;
 
     private final FullTextSearch fullText;
     private final VectorSearch vectorSearch;
+    private final HybridSearch hybridSearch;
     private final OllamaEmbeddingClient embeddings;
     private final SearchCache cache;
     private final SearchHistory history;
@@ -31,6 +33,7 @@ public class SearchService {
                          SearchCache cache, SearchHistory history, JedisPooled redis, double vectorMinScore) {
         this.fullText = fullText;
         this.vectorSearch = vectorSearch;
+        this.hybridSearch = new HybridSearch(fullText, vectorSearch);
         this.embeddings = embeddings;
         this.cache = cache;
         this.history = history;
@@ -88,22 +91,51 @@ public class SearchService {
         }
         redis.incr("stats:cache_misses");
 
-        Optional<float[]> cachedVector = cache.getVector(normalized);
-        float[] queryVector;
-        if (cachedVector.isPresent()) {
-            queryVector = cachedVector.get();
-        } else {
-            queryVector = embeddings.embed(normalized);
-            cache.putVector(normalized, queryVector);
-        }
+        QueryVector queryVector = queryVector(normalized);
 
         // Vektorsökning hittar alltid de närmaste texterna, även när inget egentligen passar.
         // Tröskelvärdet filtrerar bort träffar med för låg likhet.
-        List<SearchHit> hits = vectorSearch.search(queryVector, VECTOR_LIMIT).stream()
+        List<SearchHit> hits = vectorSearch.search(queryVector.values(), VECTOR_LIMIT).stream()
                 .filter(hit -> hit.score() >= vectorMinScore)
                 .toList();
         cache.putResults("vsearch", normalized, hits);
-        return new Outcome(hits, false, elapsed(start), -1, cachedVector.isPresent());
+        return new Outcome(hits, false, elapsed(start), -1, queryVector.fromCache());
+    }
+
+    /**
+     * Hybridsökning: fulltext och vektorsökning slås ihop efter placering (se HybridSearch).
+     * Tröskelvärdet används inte här, eftersom ordningen avgörs av båda sökningarna tillsammans.
+     */
+    public Outcome hybrid(String query) throws IOException, InterruptedException {
+        long start = System.nanoTime();
+        String normalized = normalize(query);
+        record("hsearch", normalized);
+
+        Optional<List<SearchHit>> cached = cache.getResults("hsearch", normalized);
+        if (cached.isPresent()) {
+            redis.incr("stats:cache_hits");
+            return new Outcome(cached.get(), true, elapsed(start), cache.secondsLeft("hsearch", normalized), true);
+        }
+        redis.incr("stats:cache_misses");
+
+        QueryVector queryVector = queryVector(normalized);
+        List<SearchHit> hits = hybridSearch.search(normalized, queryVector.values(), HYBRID_LIMIT);
+        cache.putResults("hsearch", normalized, hits);
+        return new Outcome(hits, false, elapsed(start), -1, queryVector.fromCache());
+    }
+
+    private record QueryVector(float[] values, boolean fromCache) {
+    }
+
+    /** Hämtar frågans vektor från Redis, eller från Ollama om den inte finns cachad. */
+    private QueryVector queryVector(String normalized) throws IOException, InterruptedException {
+        Optional<float[]> cached = cache.getVector(normalized);
+        if (cached.isPresent()) {
+            return new QueryVector(cached.get(), true);
+        }
+        float[] vector = embeddings.embed(normalized);
+        cache.putVector(normalized, vector);
+        return new QueryVector(vector, false);
     }
 
     private void record(String type, String query) {
