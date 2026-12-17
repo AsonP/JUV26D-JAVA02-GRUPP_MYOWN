@@ -584,15 +584,29 @@ Högerklicka på `src/test/java` i IntelliJ och välj **Run 'All Tests'**.
 
 `SearchServiceTest` och `SearchCacheTest` använder `InMemoryStore`, ett lager i minnet som ersätter Redis och som kan låtsas vara nere.
 
-**Integrationstester** körs mot riktiga MongoDB, Redis och Ollama. Docker måste vara igång och `.env` finnas. De använder en egen testdatabas (`nosqlsok_test`) och Redis-databas 1, så dina importerade dokument och din cache påverkas inte. Är tjänsterna inte igång hoppas testerna över i stället för att misslyckas.
+**Integrationstester** körs mot **tillfälliga databaser** som startas med [Testcontainers](https://testcontainers.com/). Varje testkörning startar en egen MongoDB Atlas Local och en egen Redis i Docker, och tar bort dem automatiskt efteråt. Testerna påverkar därför aldrig programmets riktiga data, och de kan köras på vilken dator som helst som har Docker igång – utan `.env` och utan att `docker compose` behöver köras.
 
 | Testklass | Testar |
 |---|---|
 | `FileImporterIntegrationTest` | Alla utfall vid import, för stora filer, `list`, `show` och att filnamn inte tolkas som sökmönster |
 | `SearchCacheIntegrationTest` | Cache med TTL, att poster går ut, frågevektorer, tömning med SCAN, historik |
-| `SearchServiceIntegrationTest` | Fulltext-, vektor- och hybridsökning mot riktiga data, cacheträffar, tröskelvärde, räknare |
+| `SearchServiceIntegrationTest` | Fulltext-, vektor- och hybridsökning, vektorindex, cacheträffar, tröskelvärde, räknare |
+| `OllamaEmbeddingClientIntegrationTest` | Den riktiga AI-modellen: 1024 dimensioner, och att den förstår innebörd på svenska |
 
-Första körningen av `SearchServiceIntegrationTest` skapar ett vektorindex i testdatabasen och kan ta upp till en minut.
+**Så är testerna uppbyggda** (se `ContainerTestBase`):
+- **MongoDB Atlas Local och inte vanlig MongoDB.** Vektorsökningen (`$vectorSearch`) kräver Atlas sökmotor, och vanlig `mongo:latest` saknar den. Testcontainers har en färdig klass för detta, `MongoDBAtlasLocalContainer`.
+- **Samma images som i `docker-compose.yml`** (`mongodb/mongodb-atlas-local:latest` och `redis:latest`), så att inget extra behöver laddas ner.
+- **Containrarna startas en gång per testkörning** och delas av alla testklasser. Att starta Atlas Local tar en stund, så det sparar tid. Mellan testerna töms databaserna, så att testerna inte påverkar varandra.
+- **Lösenordet till test-MongoDB slumpas** vid varje körning, så att inget lösenord står i koden ens i testerna.
+- **Anslutningen sker med programmets egen kod** (`AppConfig`, `MongoConnection`, `RedisConnection`), riktad mot containrarnas portar. Det är alltså samma kod som testas.
+- **Vektorerna kommer från en låtsasmodell**, `WordCountEmbeddingClient`, som räknar ord. Den riktiga modellen är över 1 GB och skulle behöva laddas ner till varje ny container. Låtsasmodellen gör testerna snabba och förutsägbara, och den räcker för att pröva hela kedjan: import, vektorindex, `$vectorSearch`, cache och tröskelvärde.
+- **Den riktiga modellen testas separat** i `OllamaEmbeddingClientIntegrationTest`, mot den Ollama som körs med `docker compose`. Testet läser bara text och ändrar ingenting.
+
+**Om Docker inte är igång** hoppas integrationstesterna över i stället för att misslyckas (`@Testcontainers(disabledWithoutDocker = true)`). Testet av Ollama hoppas över om Ollama inte svarar.
+
+Första körningen tar längre tid, eftersom Atlas Local ska starta och ett vektorindex ska byggas. Räkna med en till två minuter.
+
+Bara enhetstesterna: `mvn test -DexcludedGroups=integration`
 
 ---
 
@@ -635,6 +649,9 @@ Dokumentmappen har flyttats eller bytt namn. Programmet sparar hela sökvägen o
 
 **En ändring syns inte i sökresultatet**
 Svaret ligger kvar i cachen (`[CACHE HIT]`). Kör `cache clear`, eller vänta ut livslängden (5 minuter).
+
+**Integrationstesterna visas som överhoppade (skipped)**
+Docker är inte igång. Starta Docker Desktop och kör testerna igen. Testcontainers behöver Docker men inte `docker compose`.
 
 **Första `vsearch` tar lång tid**
 Vektorindexet skapas, eller AI-modellen laddas in i minnet efter en stunds vila. Nästa sökning går snabbt.

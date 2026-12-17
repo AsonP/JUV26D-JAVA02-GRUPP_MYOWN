@@ -5,7 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import se.grupp.nosqlsok.IntegrationTestBase;
+import se.grupp.nosqlsok.ContainerTestBase;
 import se.grupp.nosqlsok.cache.RedisKeys;
 import se.grupp.nosqlsok.cache.SearchCache;
 import se.grupp.nosqlsok.repository.DocumentRepository;
@@ -22,11 +22,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Testar importen mot riktiga MongoDB, Redis och Ollama, med alla kantfall
- * som uppgiften räknar upp: ny fil, oförändrad fil, uppdaterad fil, dubblett,
- * tom fil, format som inte stöds och sökväg som inte finns.
+ * Testar importen mot tillfälliga databaser (MongoDB Atlas Local och Redis i Docker),
+ * med alla kantfall som uppgiften räknar upp: ny fil, oförändrad fil, uppdaterad fil,
+ * dubblett, tom fil, format som inte stöds och sökväg som inte finns. Databasen töms
+ * före varje test, så att testerna inte påverkar varandra.
  */
-class FileImporterIntegrationTest extends IntegrationTestBase {
+class FileImporterIntegrationTest extends ContainerTestBase {
 
     private static final String VENEDIG = "Venedig är byggt på små öar i en lagun. "
             + "Staden har många kanaler och broar, och man åker gondol i stället för bil.";

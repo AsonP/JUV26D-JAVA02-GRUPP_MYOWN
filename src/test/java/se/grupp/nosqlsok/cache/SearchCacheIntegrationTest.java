@@ -3,7 +3,7 @@ package se.grupp.nosqlsok.cache;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import se.grupp.nosqlsok.IntegrationTestBase;
+import se.grupp.nosqlsok.ContainerTestBase;
 import se.grupp.nosqlsok.search.SearchHit;
 
 import java.util.List;
@@ -13,9 +13,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Testar Redis-delen: cache med TTL, frågevektorer och sökhistorik.
+ * Testar Redis-delen mot en tillfällig Redis i Docker: cache med TTL, frågevektorer,
+ * tömning med SCAN och sökhistorik. Redis töms före varje test.
  */
-class SearchCacheIntegrationTest extends IntegrationTestBase {
+class SearchCacheIntegrationTest extends ContainerTestBase {
 
     private static final List<SearchHit> HITS = List.of(
             new SearchHit("venedig.md", 0, 0.81, "Venedig ligger i en lagun…"),

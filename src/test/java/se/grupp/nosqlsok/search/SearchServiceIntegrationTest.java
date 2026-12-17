@@ -5,7 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import se.grupp.nosqlsok.IntegrationTestBase;
+import se.grupp.nosqlsok.ContainerTestBase;
 import se.grupp.nosqlsok.cache.RedisKeys;
 import se.grupp.nosqlsok.cache.SearchCache;
 import se.grupp.nosqlsok.cache.SearchHistory;
@@ -22,12 +22,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Testar hela sökkedjan: fulltext och vektorsökning i MongoDB, med cache och räknare i Redis.
+ * Testar hela sökkedjan mot tillfälliga databaser: fulltext och vektorsökning i
+ * MongoDB Atlas Local, med cache och räknare i Redis.
  *
- * Tre korta texter importeras en gång för hela klassen. Den första vektorsökningen
- * skapar vektorindexet i testdatabasen och kan ta upp till en minut.
+ * Tre korta texter importeras en gång för hela klassen. Vektorerna kommer från
+ * låtsasmodellen WordCountEmbeddingClient, som räknar ord. Den första vektorsökningen
+ * skapar vektorindexet i containern och kan ta upp till en minut.
  */
-class SearchServiceIntegrationTest extends IntegrationTestBase {
+class SearchServiceIntegrationTest extends ContainerTestBase {
 
     @TempDir
     static Path dir;
@@ -101,8 +103,8 @@ class SearchServiceIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    @DisplayName("Vektorsökning hittar rätt innebörd")
-    void vectorSearchFindsMeaning() throws Exception {
+    @DisplayName("Vektorsökningen hittar texten vars vektor ligger närmast frågans")
+    void vectorSearchFindsClosestText() throws Exception {
         assertEquals("arktis.txt", service.vector("var kan man se norrsken").hits().getFirst().fileName());
         assertEquals("vatten.txt", service.vector("stad där man åker båt i stället för bil")
                 .hits().getFirst().fileName());
