@@ -13,6 +13,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,7 +34,8 @@ import java.util.stream.Stream;
  *   FEL         – filen kunde inte läsas eller vektorer kunde inte skapas
  *
  * Säkerhet: bara .txt och .md läses, filer över MAX_FILE_BYTES hoppas över så att
- * en stor fil inte kan fylla minnet, och länkar (symlinks) följs inte vid katalogimport.
+ * en stor fil inte kan fylla minnet, och symboliska länkar (symlinks) läses aldrig in,
+ * så att en länk i en mapp inte kan peka ut en fil någon annanstans på datorn.
  */
 public class FileImporter {
 
@@ -85,8 +87,8 @@ public class FileImporter {
 
         if (Files.isDirectory(path)) {
             List<Path> files;
-            try (Stream<Path> stream = Files.walk(path)) {   // följer inte symlinks
-                files = stream.filter(Files::isRegularFile).sorted().toList();
+            try (Stream<Path> stream = Files.walk(path)) {   // går inte in i länkade mappar
+                files = stream.filter(p -> !Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)).sorted().toList();
             } catch (IOException e) {
                 System.out.println("[FEL] Kunde inte läsa katalogen: " + e.getMessage());
                 summary.failed++;
@@ -97,19 +99,40 @@ public class FileImporter {
                 return summary;
             }
             System.out.println("Läser " + files.size() + " filer i " + cleaned + " …");
-            for (Path file : files) {
-                importFile(file, summary);
+            try {
+                for (Path file : files) {
+                    importFile(file, summary);
+                }
+            } finally {
+                // Körs även om en senare fil avbryter importen, så att redan sparade
+                // ändringar alltid tömmer cachen
+                summary.print();
+                updateRedis(summary);
             }
         } else {
-            importFile(path, summary);
+            try {
+                importFile(path, summary);
+            } finally {
+                summary.print();
+                updateRedis(summary);
+            }
         }
-        summary.print();
-        updateRedis(summary);
         return summary;
     }
 
     private void importFile(Path file, ImportSummary summary) {
         String fileName = file.getFileName().toString();
+
+        if (Files.isSymbolicLink(file)) {
+            System.out.println("[HOPPAR ÖVER] " + fileName + " – symboliska länkar läses inte in");
+            summary.skipped++;
+            return;
+        }
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            System.out.println("[HOPPAR ÖVER] " + fileName + " – är ingen vanlig fil");
+            summary.skipped++;
+            return;
+        }
 
         String extension = extensionOf(fileName);
         if (!SUPPORTED_EXTENSIONS.contains(extension)) {

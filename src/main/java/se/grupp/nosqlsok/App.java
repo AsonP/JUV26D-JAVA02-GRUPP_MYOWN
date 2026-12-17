@@ -43,10 +43,10 @@ public class App {
              OllamaEmbeddingClient embeddings = new OllamaEmbeddingClient(config)) {
 
             KeyValueStore store = redis.store();
-            DocumentRepository repository = new DocumentRepository(mongo.database());
             SearchCache cache = new SearchCache(store, config.cacheTtlSeconds());
             SearchHistory history = new SearchHistory(store);
 
+            DocumentRepository repository = new DocumentRepository(mongo.database());
             Chunker chunker = new Chunker(config.chunkMaxWords(), config.chunkOverlapWords());
             FileImporter importer = new FileImporter(repository, chunker, embeddings, store, cache);
 
@@ -55,8 +55,10 @@ public class App {
                     new VectorSearch(mongo.database()),
                     embeddings, cache, history, store, config.vectorMinScore());
 
-            CommandLoop cli = new CommandLoop(config, mongo, store, embeddings, importer, search,
-                    history, cache, repository);
+            CommandLoop cli = new CommandLoop(config, mongo, store, embeddings,
+                    history, cache,
+                    importer, repository,
+                    search);
             if (args.length > 0) {
                 cli.runOnce(String.join(" ", args));
             } else {

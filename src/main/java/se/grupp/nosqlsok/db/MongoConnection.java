@@ -24,6 +24,8 @@ public class MongoConnection implements AutoCloseable {
 
     private static final String AUTH_DATABASE = "admin";
     private static final int TIMEOUT_SECONDS = 5;
+    /** Längsta väntan på svar från MongoDB, så att ett hängt anrop inte väntar för evigt. */
+    private static final int READ_TIMEOUT_SECONDS = 30;
 
     private final MongoClient client;
     private final MongoDatabase database;
@@ -39,7 +41,8 @@ public class MongoConnection implements AutoCloseable {
                         .mode(ClusterConnectionMode.SINGLE)   // en enda nod, som directConnection=true
                         .serverSelectionTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS))
                 .applyToSocketSettings(socket -> socket
-                        .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                        .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                        .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS))
                 .build();
 
         this.client = MongoClients.create(settings);

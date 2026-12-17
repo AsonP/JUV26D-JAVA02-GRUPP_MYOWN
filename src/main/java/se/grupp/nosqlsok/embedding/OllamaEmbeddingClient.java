@@ -45,7 +45,8 @@ public class OllamaEmbeddingClient implements EmbeddingClient, AutoCloseable {
 
     @Override
     public float[] embed(String text) throws IOException, InterruptedException {
-        String body = json.writeValueAsString(Map.of("model", model, "input", text));
+        // truncate=false: är texten för lång för modellen ger Ollama ett fel i stället för att tyst klippa den
+        String body = json.writeValueAsString(Map.of("model", model, "input", text, "truncate", false));
         HttpRequest request = HttpRequest.newBuilder(endpoint)
                 .timeout(REQUEST_TIMEOUT)
                 .header("Content-Type", "application/json")

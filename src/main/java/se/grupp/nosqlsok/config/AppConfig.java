@@ -62,13 +62,13 @@ public record AppConfig(
 
         return new AppConfig(
                 env.required("MONGO_USER"),
-                env.required("MONGO_PASSWORD"),
+                env.password("MONGO_PASSWORD"),
                 env.text("MONGO_HOST", "localhost"),
                 env.integer("MONGO_PORT", 27017, 1, 65535),
                 env.text("MONGO_DATABASE", "nosqlsok"),
                 env.text("REDIS_HOST", "localhost"),
                 env.integer("REDIS_PORT", 6379, 1, 65535),
-                env.text("REDIS_PASSWORD", ""),
+                env.optionalPassword("REDIS_PASSWORD"),
                 env.url("OLLAMA_URL", "http://localhost:11434"),
                 env.text("EMBEDDING_MODEL", "bge-m3"),
                 env.integer("CACHE_TTL_SECONDS", 300, 1, 86_400),
@@ -115,6 +115,20 @@ public record AppConfig(
             return value.strip();
         }
 
+        /** Lösenord läses exakt som de står, utan att mellanslag tas bort, men får inte vara tomma. */
+        String password(String key) {
+            String value = source.apply(key);
+            if (value == null || value.isBlank()) {
+                throw new IllegalStateException("Saknar " + key + " i .env eller miljövariabler");
+            }
+            return value;
+        }
+
+        String optionalPassword(String key) {
+            String value = source.apply(key);
+            return value == null || value.isBlank() ? "" : value;
+        }
+
         String text(String key, String defaultValue) {
             String value = source.apply(key);
             return value == null || value.isBlank() ? defaultValue : value.strip();
@@ -144,7 +158,8 @@ public record AppConfig(
                 throw new IllegalStateException(key + " måste vara ett decimaltal med punkt, t.ex. 0.75, men är \""
                         + value + "\"");
             }
-            if (number < min || number > max) {
+            // NaN ("not a number") är varken mindre eller större än något tal och skulle annars slinka igenom
+            if (Double.isNaN(number) || number < min || number > max) {
                 throw new IllegalStateException(key + " måste ligga mellan " + min + " och " + max
                         + ", men är " + number);
             }

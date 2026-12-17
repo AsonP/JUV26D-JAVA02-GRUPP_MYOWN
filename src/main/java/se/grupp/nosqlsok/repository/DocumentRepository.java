@@ -99,23 +99,21 @@ public class DocumentRepository {
      */
     public void save(Document existing, String path, String fileName, String content, String contentHash,
                      List<String> chunkTexts, List<float[]> embeddings) {
+        // Ordningen är viktig: hashen sparas SIST, när alla chunks är på plats. Avbryts
+        // sparningen halvvägs har dokumentet kvar sin gamla hash (eller ingen alls), och
+        // nästa import ser då filen som ändrad och gör om den, i stället för att tro att
+        // allt redan är klart.
         Date now = new Date();
         ObjectId documentId;
 
         if (existing != null) {
             documentId = existing.getObjectId("_id");
-            documents.updateOne(Filters.eq("_id", documentId), Updates.combine(
-                    Updates.set("content", content),
-                    Updates.set("contentHash", contentHash),
-                    Updates.set("chunkCount", chunkTexts.size()),
-                    Updates.set("updatedAt", now)));
             chunks.deleteMany(Filters.eq("documentId", documentId));
         } else {
             Document document = new Document("path", path)
                     .append("fileName", fileName)
-                    .append("content", content)
-                    .append("contentHash", contentHash)
-                    .append("chunkCount", chunkTexts.size())
+                    .append("contentHash", null)
+                    .append("chunkCount", 0)
                     .append("importedAt", now)
                     .append("updatedAt", now);
             documents.insertOne(document);
@@ -133,6 +131,12 @@ public class DocumentRepository {
         if (!chunkDocuments.isEmpty()) {
             chunks.insertMany(chunkDocuments);
         }
+
+        documents.updateOne(Filters.eq("_id", documentId), Updates.combine(
+                Updates.set("content", content),
+                Updates.set("contentHash", contentHash),
+                Updates.set("chunkCount", chunkTexts.size()),
+                Updates.set("updatedAt", now)));
     }
 
     /** Visar "mapp/fil.txt" i stället för hela den absoluta sökvägen. */

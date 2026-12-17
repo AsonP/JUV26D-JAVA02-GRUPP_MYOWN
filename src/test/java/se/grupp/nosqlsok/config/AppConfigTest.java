@@ -99,6 +99,21 @@ class AppConfigTest {
     }
 
     @Test
+    @DisplayName("NaN godtas inte som tröskelvärde")
+    void notANumberIsRejected() {
+        assertTrue(errorFor("VECTOR_MIN_SCORE", "NaN").contains("VECTOR_MIN_SCORE"));
+    }
+
+    @Test
+    @DisplayName("Lösenord läses exakt som de står, även med mellanslag först och sist")
+    void passwordsAreNotTrimmed() {
+        AppConfig config = config("MONGO_PASSWORD", " lösen med mellanslag ", "REDIS_PASSWORD", " redis ");
+
+        assertEquals(" lösen med mellanslag ", config.mongoPassword());
+        assertEquals(" redis ", config.redisPassword());
+    }
+
+    @Test
     @DisplayName("Överlappet måste vara mindre än chunkstorleken")
     void overlapMustBeSmallerThanChunk() {
         String message = errorFor("CHUNK_MAX_WORDS", "100", "CHUNK_OVERLAP_WORDS", "100");

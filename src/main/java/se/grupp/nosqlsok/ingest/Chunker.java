@@ -45,12 +45,14 @@ public class Chunker {
             if (!current.isEmpty() && currentWords + words > maxWords) {
                 chunks.add(String.join(" ", current));
 
-                // Starta nästa chunk med slutet av den förra (överlappet)
+                // Starta nästa chunk med slutet av den förra (överlappet). Överlappet får
+                // aldrig vara större än att nästa mening också ryms inom maxWords.
+                int room = Math.min(overlapWords, maxWords - words);
                 List<String> overlap = new ArrayList<>();
                 int overlapCount = 0;
                 for (int i = current.size() - 1; i >= 0; i--) {
                     int w = countWords(current.get(i));
-                    if (overlapCount + w > overlapWords) {
+                    if (overlapCount + w > room) {
                         break;
                     }
                     overlap.addFirst(current.get(i));

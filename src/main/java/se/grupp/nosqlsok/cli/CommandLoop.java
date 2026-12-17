@@ -66,25 +66,26 @@ public class CommandLoop {
     private final MongoConnection mongo;
     private final KeyValueStore store;
     private final EmbeddingClient embeddings;
-    private final FileImporter importer;
-    private final SearchService search;
     private final SearchHistory history;
     private final SearchCache cache;
+    private final FileImporter importer;
     private final DocumentRepository repository;
+    private final SearchService search;
     private final Scanner in = new Scanner(System.in);
 
     public CommandLoop(AppConfig config, MongoConnection mongo, KeyValueStore store, EmbeddingClient embeddings,
-                       FileImporter importer, SearchService search, SearchHistory history, SearchCache cache,
-                       DocumentRepository repository) {
+                       SearchHistory history, SearchCache cache,
+                       FileImporter importer, DocumentRepository repository,
+                       SearchService search) {
         this.config = config;
         this.mongo = mongo;
         this.store = store;
         this.embeddings = embeddings;
-        this.importer = importer;
-        this.search = search;
         this.history = history;
         this.cache = cache;
+        this.importer = importer;
         this.repository = repository;
+        this.search = search;
     }
 
     public void run() {

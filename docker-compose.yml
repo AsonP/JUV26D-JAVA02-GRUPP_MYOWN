@@ -4,7 +4,7 @@ services:
     image: mongodb/mongodb-atlas-local:latest
     container_name: nosqlsok-mongodb
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"   # bara åtkomlig från den egna datorn
     environment:
       MONGODB_INITDB_ROOT_USERNAME: ${MONGO_USER}
       MONGODB_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}
@@ -17,7 +17,7 @@ services:
     image: redis:latest
     container_name: nosqlsok-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"   # bara åtkomlig från den egna datorn
     volumes:
       - redis-data:/data
 
@@ -26,7 +26,7 @@ services:
     image: ollama/ollama:latest
     container_name: nosqlsok-ollama
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"   # bara åtkomlig från den egna datorn
     volumes:
       - ollama-data:/root/.ollama
 

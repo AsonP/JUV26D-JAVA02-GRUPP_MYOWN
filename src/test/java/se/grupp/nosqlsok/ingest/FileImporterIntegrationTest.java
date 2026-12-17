@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Testar importen mot tillfälliga databaser (MongoDB Atlas Local och Redis i Docker),
@@ -193,6 +194,42 @@ class FileImporterIntegrationTest extends ContainerTestBase {
 
         assertEquals(1, summary.skipped());
         assertEquals(0, repository.countDocuments());
+    }
+
+    @Test
+    @DisplayName("Symboliska länkar läses inte in, så att en länk inte kan peka ut filer utanför mappen")
+    void symbolicLinksAreSkipped() throws IOException {
+        Path outside = Files.createTempFile("utanfor", ".txt");
+        Files.writeString(outside, KIRUNA);
+        Path folder = Files.createDirectories(dir.resolve("mapp"));
+        try {
+            Files.createSymbolicLink(folder.resolve("lank.txt"), outside);
+        } catch (IOException | UnsupportedOperationException e) {
+            // Windows kräver utvecklarläge eller administratörsrätt för att skapa länkar
+            assumeTrue(false, "Kan inte skapa symboliska länkar här: " + e.getMessage());
+        } finally {
+            outside.toFile().deleteOnExit();
+        }
+
+        ImportSummary summary = importer.importPath(folder.toString());
+
+        assertEquals(1, summary.skipped());
+        assertEquals(0, repository.countDocuments());
+    }
+
+    @Test
+    @DisplayName("Ett dokument vars sparning avbröts innan hashen sparades importeras om")
+    void interruptedSaveIsRedone() throws IOException {
+        Path file = write("venedig.txt", VENEDIG);
+        importer.importPath(file.toString());
+        // Låtsas att sparningen avbröts: hashen hann aldrig sparas
+        mongo.database().getCollection("documents").updateOne(
+                new org.bson.Document(), new org.bson.Document("$set", new org.bson.Document("contentHash", null)));
+
+        ImportSummary retry = importer.importPath(file.toString());
+
+        assertEquals(1, retry.updated(), "Filen ska göras om, inte räknas som oförändrad");
+        assertEquals(1, repository.countChunks());
     }
 
     @Test

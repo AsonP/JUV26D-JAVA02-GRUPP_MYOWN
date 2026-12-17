@@ -18,18 +18,9 @@ public class RedisConnection implements AutoCloseable {
     private final JedisPooled jedis;
     private final KeyValueStore store;
 
+    /** Om REDIS_PASSWORD är satt i .env loggar programmet in med det. */
     public RedisConnection(AppConfig config) {
-        this(config, 0);
-    }
-
-    /**
-     * Ansluter till en viss Redis-databas (0–15). Programmet använder databas 0
-     * och integrationstesterna databas 1, så att testerna aldrig rör riktig data.
-     * Om REDIS_PASSWORD är satt i .env loggar programmet in med det.
-     */
-    public RedisConnection(AppConfig config, int database) {
         DefaultJedisClientConfig.Builder clientConfig = DefaultJedisClientConfig.builder()
-                .database(database)
                 .connectionTimeoutMillis(TIMEOUT_MILLIS)
                 .socketTimeoutMillis(TIMEOUT_MILLIS);
         if (!config.redisPassword().isEmpty()) {
@@ -44,7 +35,7 @@ public class RedisConnection implements AutoCloseable {
         return store;
     }
 
-    /** Direkt åtkomst till Jedis, används bara av integrationstesterna (t.ex. flushDB). */
+    /** Direkt åtkomst till Jedis, används bara av integrationstesterna för att tömma Redis (flushDB). */
     public JedisPooled client() {
         return jedis;
     }

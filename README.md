@@ -162,7 +162,7 @@ För varje fil räknas en SHA-256-hash av innehållet, ett slags fingeravtryck. 
 | `[OFÖRÄNDRAD]` | Filen är redan importerad och innehållet är detsamma. Inget görs. |
 | `[UPPDATERAD]` | Filen är redan importerad men innehållet har ändrats. Chunks och vektorer skapas om. |
 | `[DUBBLETT]` | En annan fil med exakt samma innehåll är redan importerad. Filen hoppas över. |
-| `[HOPPAR ÖVER]` | Filen är tom, större än 5 MB, eller har ett format som inte stöds (allt utom .txt och .md). |
+| `[HOPPAR ÖVER]` | Filen är tom, större än 5 MB, en symbolisk länk, eller har ett format som inte stöds (allt utom .txt och .md). |
 | `[FEL]` | Sökvägen finns inte, eller filen kunde inte läsas. |
 
 Kör du samma import igen blir alla filer `[OFÖRÄNDRAD]` på någon sekund. Efter en import som ändrar databasen töms cachade sökresultat automatiskt, så att sökningar aldrig visar gammal information.
@@ -525,19 +525,20 @@ src/main/java/se/grupp/nosqlsok/
 
 **Kontroll av indata**
 - Alla värden i `.env` kontrolleras vid start: heltal, decimaltal, intervall och adresser. Felmeddelandet säger vilken inställning som är fel.
-- Bara .txt och .md läses in. Filer över 5 MB hoppas över, så att en stor fil inte kan fylla minnet. Länkar (symlinks) följs inte vid katalogimport.
+- Bara .txt och .md läses in. Filer över 5 MB hoppas över, så att en stor fil inte kan fylla minnet. Symboliska länkar (symlinks) läses aldrig in, så att en länk i en mapp inte kan peka ut en fil någon annanstans på datorn.
 - Filnamn i `show` behandlas som text och inte som sökmönster (`Pattern.quote`), så att tecken som `.*` inte kan matcha alla dokument.
 
 **Nätverk**
 - Portarna i `docker-compose.yml` är bundna till `127.0.0.1`, så att databaserna bara går att nå från den egna datorn och inte från andra på nätverket.
-- Alla anslutningar har tidsgränser (MongoDB 5 s, Redis 2 s, Ollama 5 s för anslutning), så att programmet aldrig hänger sig.
+- Alla anslutningar har tidsgränser (MongoDB 5 s för anslutning och 30 s för svar, Redis 2 s, Ollama 5 s för anslutning), så att programmet aldrig hänger sig.
 - Redis kan skyddas med lösenord via `REDIS_PASSWORD`.
 
 **Felhantering**
 - Ett fel i ett kommando fångas i `CommandLoop` och visas som ett begripligt meddelande. Programmet fortsätter.
 - Redis-fel görs om till ett eget undantag, `StoreUnavailableException`. Sökningen fortsätter då mot MongoDB, och under samma sökning görs inga fler försök mot Redis.
 - Alla anslutningar och filströmmar öppnas med try-with-resources, så att de stängs även vid fel.
-- Vid import skapas alla vektorer innan något sparas, så att ett avbrott inte lämnar halvfärdiga dokument.
+- Vid import skapas alla vektorer innan något sparas, och filens hash sparas sist, när alla chunks är på plats. Avbryts importen ser nästa import filen som ändrad och gör om den.
+- Är en text för lång för AI-modellen ger Ollama ett fel i stället för att tyst klippa texten (`truncate: false`).
 
 ---
 
@@ -659,6 +660,15 @@ Vektorindexet skapas, eller AI-modellen laddas in i minnet efter en stunds vila.
 ---
 
 ## 13. Arbeta i Git
+
+Projektet byggdes först som en prototyp som vi testade. Den delades sedan upp i fyra steg som lades in i repot ett i taget, var och en via en egen branch och pull request:
+
+| Steg | Område | Ansvarig |
+|---|---|---|
+| 1 | Grund: inställningar, anslutningar, meny | Peter |
+| 2 | Redis: cache, historik, räknare | |
+| 3 | Import: chunkning, hash, dubbletter, dokument | |
+| 4 | Sökning: fulltext, vektor, hybrid | |
 
 - `main` ska alltid gå att bygga och köra.
 - Gör varje ny funktion i en egen branch, till exempel `feature/rag`, och slå ihop via pull request som någon annan i gruppen granskar.

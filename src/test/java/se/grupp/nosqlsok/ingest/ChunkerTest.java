@@ -98,6 +98,17 @@ class ChunkerTest {
     }
 
     @Test
+    @DisplayName("Överlapp plus en lång mening blir aldrig större än maxgränsen")
+    void overlapLeavesRoomForLongSentence() {
+        String longSentence = "Ord ".repeat(44) + "slut. ";                // 45 ord
+        String text = sentences(10) + longSentence + sentences(5);
+
+        for (String chunk : new Chunker(50, 20).split(text)) {
+            assertTrue(Chunker.countWords(chunk) <= 50, "För stor chunk: " + Chunker.countWords(chunk) + " ord");
+        }
+    }
+
+    @Test
     @DisplayName("Ingen mening försvinner vid uppdelningen")
     void noSentenceIsLost() {
         String text = sentences(60);
