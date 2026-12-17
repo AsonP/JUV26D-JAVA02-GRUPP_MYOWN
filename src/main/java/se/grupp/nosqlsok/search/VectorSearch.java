@@ -16,7 +16,7 @@ import java.util.List;
  * Likheten mäts med cosinus. MongoDB räknar om den till en poäng mellan 0 och 1,
  * där 1 betyder att texterna har samma innebörd.
  */
-public class VectorSearch {
+public class VectorSearch implements VectorSearcher {
 
     private static final String INDEX_NAME = "chunks_vector";
     private static final int MAX_WAIT_SECONDS = 60;
@@ -30,6 +30,7 @@ public class VectorSearch {
         this.chunks = database.getCollection("chunks");
     }
 
+    @Override
     public List<SearchHit> search(float[] queryVector, int limit) throws InterruptedException {
         ensureIndex(queryVector.length);
 
@@ -62,6 +63,7 @@ public class VectorSearch {
     }
 
     /** Anropas när samlingen chunks har tagits bort, eftersom indexet då försvinner med den. */
+    @Override
     public void forgetIndex() {
         indexReady = false;
     }

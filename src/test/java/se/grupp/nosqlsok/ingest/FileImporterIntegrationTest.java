@@ -6,8 +6,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import se.grupp.nosqlsok.IntegrationTestBase;
+import se.grupp.nosqlsok.cache.RedisKeys;
 import se.grupp.nosqlsok.cache.SearchCache;
 import se.grupp.nosqlsok.repository.DocumentRepository;
+import se.grupp.nosqlsok.repository.StoredDocument;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -16,6 +18,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -42,8 +45,8 @@ class FileImporterIntegrationTest extends IntegrationTestBase {
         repository = new DocumentRepository(mongo.database());
         repository.deleteAll();
         redis.client().flushDB();
-        cache = new SearchCache(redis.client(), 60);
-        importer = new FileImporter(repository, new Chunker(150, 20), embeddings, redis.client(), cache);
+        cache = new SearchCache(redis.store(), 60);
+        importer = new FileImporter(repository, new Chunker(150, 20), embeddings, redis.store(), cache);
     }
 
     private Path write(String name, String content) throws IOException {
@@ -176,8 +179,56 @@ class FileImporterIntegrationTest extends IntegrationTestBase {
 
         importer.importPath(dir.toString());
 
-        assertEquals("2", redis.client().get("stats:documents_imported"));
-        assertEquals("2", redis.client().get("stats:chunks_imported"));
+        assertEquals("2", redis.store().get(RedisKeys.STAT_DOCUMENTS_IMPORTED));
+        assertEquals("2", redis.store().get(RedisKeys.STAT_CHUNKS_IMPORTED));
+    }
+
+    @Test
+    @DisplayName("För stor fil hoppas över utan att läsas in")
+    void tooLargeFileIsSkipped() throws IOException {
+        Path file = write("stor.txt", "x".repeat((int) FileImporter.MAX_FILE_BYTES + 1));
+
+        ImportSummary summary = importer.importPath(file.toString());
+
+        assertEquals(1, summary.skipped());
+        assertEquals(0, repository.countDocuments());
+    }
+
+    @Test
+    @DisplayName("list visar importerade dokument sorterade efter namn, utan själva texten")
+    void listShowsImportedDocuments() throws IOException {
+        write("stader/venedig.txt", VENEDIG);
+        write("stader/kiruna.md", "# Kiruna\n\n" + KIRUNA);
+        importer.importPath(dir.toString());
+
+        List<StoredDocument> documents = repository.listDocuments();
+
+        assertEquals(2, documents.size());
+        assertEquals("kiruna.md", documents.get(0).fileName());
+        assertEquals("stader/kiruna.md", documents.get(0).displayPath());
+        assertEquals(1, documents.get(0).chunkCount());
+        assertNotNull(documents.get(0).updatedAt());
+        assertNull(documents.get(0).content(), "Texten ska inte hämtas till listan");
+    }
+
+    @Test
+    @DisplayName("show hittar dokument oavsett stora och små bokstäver och utan filändelse")
+    void findByFileNameIsForgiving() throws IOException {
+        importer.importPath(write("Venedig.txt", VENEDIG).toString());
+
+        assertEquals(1, repository.findByFileName("venedig").size());
+        assertEquals(1, repository.findByFileName("VENEDIG.TXT").size());
+        assertEquals(VENEDIG, repository.findByFileName("venedig").getFirst().content());
+        assertTrue(repository.findByFileName("ven").isEmpty(), "Bara hela namn ska matcha");
+    }
+
+    @Test
+    @DisplayName("Tecken som . och * i namnet tolkas inte som sökmönster")
+    void fileNameIsNotTreatedAsPattern() throws IOException {
+        importer.importPath(write("venedig.txt", VENEDIG).toString());
+
+        assertTrue(repository.findByFileName("ven.dig").isEmpty());
+        assertTrue(repository.findByFileName(".*").isEmpty());
     }
 
     @Test

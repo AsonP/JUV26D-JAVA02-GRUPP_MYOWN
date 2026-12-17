@@ -27,8 +27,8 @@ class SearchCacheIntegrationTest extends IntegrationTestBase {
     @BeforeEach
     void setUp() {
         redis.client().flushDB();
-        cache = new SearchCache(redis.client(), 60);
-        history = new SearchHistory(redis.client());
+        cache = new SearchCache(redis.store(), 60);
+        history = new SearchHistory(redis.store());
     }
 
     @Test
@@ -60,7 +60,7 @@ class SearchCacheIntegrationTest extends IntegrationTestBase {
     @Test
     @DisplayName("Cacheposten försvinner när TTL har gått ut")
     void resultExpires() throws InterruptedException {
-        SearchCache shortLived = new SearchCache(redis.client(), 1);
+        SearchCache shortLived = new SearchCache(redis.store(), 1);
         shortLived.putResults("search", "kanaler", HITS);
 
         Thread.sleep(2100);
@@ -90,6 +90,22 @@ class SearchCacheIntegrationTest extends IntegrationTestBase {
         assertTrue(cache.getResults("search", "kanaler").isEmpty());
         assertTrue(cache.getResults("vsearch", "stad på vatten").isEmpty());
         assertTrue(cache.getVector("stad på vatten").isPresent());
+    }
+
+    @Test
+    @DisplayName("Översikten och tömningen fungerar mot riktig Redis (SCAN)")
+    void infoAndClearAllWithRealRedis() {
+        cache.putResults("search", "kanaler", HITS);
+        cache.putResults("hsearch", "norrsken", HITS);
+        cache.putVector("norrsken", new float[]{0.1f});
+
+        SearchCache.CacheInfo info = cache.info();
+        assertEquals(1, info.fullTextResults());
+        assertEquals(1, info.hybridResults());
+        assertEquals(1, info.queryVectors());
+
+        assertEquals(3, cache.clearAll());
+        assertEquals(0, cache.info().totalResults());
     }
 
     @Test

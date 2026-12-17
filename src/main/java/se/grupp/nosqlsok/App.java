@@ -1,5 +1,7 @@
 package se.grupp.nosqlsok;
 
+import com.mongodb.MongoException;
+import se.grupp.nosqlsok.cache.KeyValueStore;
 import se.grupp.nosqlsok.cache.SearchCache;
 import se.grupp.nosqlsok.cache.SearchHistory;
 import se.grupp.nosqlsok.cli.CommandLoop;
@@ -14,6 +16,12 @@ import se.grupp.nosqlsok.search.FullTextSearch;
 import se.grupp.nosqlsok.search.SearchService;
 import se.grupp.nosqlsok.search.VectorSearch;
 
+/**
+ * Startpunkt. Läser inställningarna, öppnar anslutningarna och kopplar ihop alla delar.
+ *
+ * Alla anslutningar öppnas med try-with-resources, så att de stängs även om
+ * programmet avslutas av ett fel.
+ */
 public class App {
 
     public static void main(String[] args) {
@@ -21,37 +29,43 @@ public class App {
         try {
             config = AppConfig.load();
         } catch (IllegalStateException e) {
-            System.err.println(e.getMessage() + " – kopiera .env.example till .env");
+            System.err.println("[FEL] Inställningarna i .env: " + e.getMessage());
+            System.err.println("      Kopiera .env.example till .env och fyll i värdena.");
             System.exit(1);
             return;
         }
+        if (config.usesExamplePassword()) {
+            System.out.println("[VARNING] MONGO_PASSWORD är fortfarande exempelvärdet från .env.example. Byt det.");
+        }
 
         try (MongoConnection mongo = new MongoConnection(config);
-             RedisConnection redis = new RedisConnection(config)) {
+             RedisConnection redis = new RedisConnection(config);
+             OllamaEmbeddingClient embeddings = new OllamaEmbeddingClient(config)) {
 
-            OllamaEmbeddingClient embeddings = new OllamaEmbeddingClient(config);
+            KeyValueStore store = redis.store();
             DocumentRepository repository = new DocumentRepository(mongo.database());
-            SearchCache cache = new SearchCache(redis.client(), config.cacheTtlSeconds());
-            SearchHistory history = new SearchHistory(redis.client());
+            SearchCache cache = new SearchCache(store, config.cacheTtlSeconds());
+            SearchHistory history = new SearchHistory(store);
 
             Chunker chunker = new Chunker(config.chunkMaxWords(), config.chunkOverlapWords());
-            FileImporter importer = new FileImporter(repository, chunker, embeddings, redis.client(), cache);
+            FileImporter importer = new FileImporter(repository, chunker, embeddings, store, cache);
 
             SearchService search = new SearchService(
                     new FullTextSearch(mongo.database()),
                     new VectorSearch(mongo.database()),
-                    embeddings, cache, history, redis.client(), config.vectorMinScore());
+                    embeddings, cache, history, store, config.vectorMinScore());
 
-            CommandLoop cli = new CommandLoop(config, mongo, redis, embeddings, importer, search,
-                    history, repository);
+            CommandLoop cli = new CommandLoop(config, mongo, store, embeddings, importer, search,
+                    history, cache, repository);
             if (args.length > 0) {
                 cli.runOnce(String.join(" ", args));
             } else {
                 cli.run();
             }
-        } catch (com.mongodb.MongoException e) {
-            System.err.println("[FEL] MongoDB: " + e.getMessage()
-                    + " – kör 'docker compose ps' och kontrollera att MongoDB är healthy");
+        } catch (MongoException e) {
+            // MongoDB är källan till sanning, så utan den kan programmet inte starta
+            System.err.println("[FEL] MongoDB: " + e.getMessage());
+            System.err.println("      Kör 'docker compose ps' och kontrollera att MongoDB är healthy.");
             System.exit(1);
         }
     }

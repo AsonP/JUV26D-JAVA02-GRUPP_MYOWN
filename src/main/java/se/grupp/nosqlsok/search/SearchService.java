@@ -1,18 +1,24 @@
 package se.grupp.nosqlsok.search;
 
-import redis.clients.jedis.JedisPooled;
+import se.grupp.nosqlsok.cache.KeyValueStore;
+import se.grupp.nosqlsok.cache.RedisKeys;
 import se.grupp.nosqlsok.cache.SearchCache;
 import se.grupp.nosqlsok.cache.SearchHistory;
-import se.grupp.nosqlsok.embedding.OllamaEmbeddingClient;
+import se.grupp.nosqlsok.cache.StoreUnavailableException;
+import se.grupp.nosqlsok.embedding.EmbeddingClient;
 
 import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * Samordnar en sökning: kolla cachen i Redis först, annars sök i MongoDB och spara
  * resultatet i cachen. Varje sökning loggas i historiken och räknas med INCR.
+ *
+ * Om Redis inte svarar fortsätter sökningen direkt mot MongoDB utan cache, historik
+ * och räknare. Redis gör bara sökningen snabbare – MongoDB är källan till sanning.
  */
 public class SearchService {
 
@@ -20,24 +26,24 @@ public class SearchService {
     public static final int VECTOR_LIMIT = 3;
     public static final int HYBRID_LIMIT = 3;
 
-    private final FullTextSearch fullText;
-    private final VectorSearch vectorSearch;
+    private final TextSearcher fullText;
+    private final VectorSearcher vectorSearch;
     private final HybridSearch hybridSearch;
-    private final OllamaEmbeddingClient embeddings;
+    private final EmbeddingClient embeddings;
     private final SearchCache cache;
     private final SearchHistory history;
-    private final JedisPooled redis;
+    private final KeyValueStore store;
     private final double vectorMinScore;
 
-    public SearchService(FullTextSearch fullText, VectorSearch vectorSearch, OllamaEmbeddingClient embeddings,
-                         SearchCache cache, SearchHistory history, JedisPooled redis, double vectorMinScore) {
+    public SearchService(TextSearcher fullText, VectorSearcher vectorSearch, EmbeddingClient embeddings,
+                         SearchCache cache, SearchHistory history, KeyValueStore store, double vectorMinScore) {
         this.fullText = fullText;
         this.vectorSearch = vectorSearch;
         this.hybridSearch = new HybridSearch(fullText, vectorSearch);
         this.embeddings = embeddings;
         this.cache = cache;
         this.history = history;
-        this.redis = redis;
+        this.store = store;
         this.vectorMinScore = vectorMinScore;
     }
 
@@ -45,10 +51,18 @@ public class SearchService {
         return vectorMinScore;
     }
 
-    /** Tömmer cachade sökresultat och glömmer vektorindexet efter att samlingarna tagits bort. */
+    /**
+     * Glömmer vektorindexet och tömmer cachade sökresultat, efter att samlingarna tagits bort.
+     *
+     * @return antal borttagna cacheposter, eller -1 om Redis inte svarade
+     */
     public int reset() {
         vectorSearch.forgetIndex();
-        return cache.clearResults();
+        try {
+            return cache.clearResults();
+        } catch (StoreUnavailableException e) {
+            return -1;
+        }
     }
 
     /**
@@ -57,49 +71,50 @@ public class SearchService {
      * @param fromCache       true om hela resultatet kom från Redis
      * @param secondsLeft     återstående TTL för cacheposten, eller -1 vid cachemiss
      * @param vectorFromCache true om frågevektorn kom från Redis i stället för Ollama
+     * @param cacheAvailable  false om Redis inte svarade och sökningen gick direkt mot MongoDB
      */
     public record Outcome(List<SearchHit> hits, boolean fromCache, long millis,
-                          long secondsLeft, boolean vectorFromCache) {
+                          long secondsLeft, boolean vectorFromCache, boolean cacheAvailable) {
     }
 
     public Outcome fullText(String query) {
         long start = System.nanoTime();
         String normalized = normalize(query);
-        record("search", normalized);
+        CacheAccess redis = new CacheAccess();
+        record(redis, "search", normalized);
 
-        Optional<List<SearchHit>> cached = cache.getResults("search", normalized);
+        Optional<List<SearchHit>> cached = redis.call(() -> cache.getResults("search", normalized), Optional.empty());
         if (cached.isPresent()) {
-            redis.incr("stats:cache_hits");
-            return new Outcome(cached.get(), true, elapsed(start), cache.secondsLeft("search", normalized), false);
+            return cacheHit(redis, "search", normalized, cached.get(), start);
         }
-        redis.incr("stats:cache_misses");
+        redis.run(() -> store.increment(RedisKeys.STAT_CACHE_MISSES, 1));
 
         List<SearchHit> hits = fullText.search(normalized, FULLTEXT_LIMIT);
-        cache.putResults("search", normalized, hits);
-        return new Outcome(hits, false, elapsed(start), -1, false);
+        redis.run(() -> cache.putResults("search", normalized, hits));
+        return new Outcome(hits, false, elapsed(start), -1, false, redis.available());
     }
 
     public Outcome vector(String query) throws IOException, InterruptedException {
         long start = System.nanoTime();
         String normalized = normalize(query);
-        record("vsearch", normalized);
+        CacheAccess redis = new CacheAccess();
+        record(redis, "vsearch", normalized);
 
-        Optional<List<SearchHit>> cached = cache.getResults("vsearch", normalized);
+        Optional<List<SearchHit>> cached = redis.call(() -> cache.getResults("vsearch", normalized), Optional.empty());
         if (cached.isPresent()) {
-            redis.incr("stats:cache_hits");
-            return new Outcome(cached.get(), true, elapsed(start), cache.secondsLeft("vsearch", normalized), true);
+            return cacheHit(redis, "vsearch", normalized, cached.get(), start);
         }
-        redis.incr("stats:cache_misses");
+        redis.run(() -> store.increment(RedisKeys.STAT_CACHE_MISSES, 1));
 
-        QueryVector queryVector = queryVector(normalized);
+        QueryVector queryVector = queryVector(redis, normalized);
 
         // Vektorsökning hittar alltid de närmaste texterna, även när inget egentligen passar.
         // Tröskelvärdet filtrerar bort träffar med för låg likhet.
         List<SearchHit> hits = vectorSearch.search(queryVector.values(), VECTOR_LIMIT).stream()
                 .filter(hit -> hit.score() >= vectorMinScore)
                 .toList();
-        cache.putResults("vsearch", normalized, hits);
-        return new Outcome(hits, false, elapsed(start), -1, queryVector.fromCache());
+        redis.run(() -> cache.putResults("vsearch", normalized, hits));
+        return new Outcome(hits, false, elapsed(start), -1, queryVector.fromCache(), redis.available());
     }
 
     /**
@@ -109,38 +124,44 @@ public class SearchService {
     public Outcome hybrid(String query) throws IOException, InterruptedException {
         long start = System.nanoTime();
         String normalized = normalize(query);
-        record("hsearch", normalized);
+        CacheAccess redis = new CacheAccess();
+        record(redis, "hsearch", normalized);
 
-        Optional<List<SearchHit>> cached = cache.getResults("hsearch", normalized);
+        Optional<List<SearchHit>> cached = redis.call(() -> cache.getResults("hsearch", normalized), Optional.empty());
         if (cached.isPresent()) {
-            redis.incr("stats:cache_hits");
-            return new Outcome(cached.get(), true, elapsed(start), cache.secondsLeft("hsearch", normalized), true);
+            return cacheHit(redis, "hsearch", normalized, cached.get(), start);
         }
-        redis.incr("stats:cache_misses");
+        redis.run(() -> store.increment(RedisKeys.STAT_CACHE_MISSES, 1));
 
-        QueryVector queryVector = queryVector(normalized);
+        QueryVector queryVector = queryVector(redis, normalized);
         List<SearchHit> hits = hybridSearch.search(normalized, queryVector.values(), HYBRID_LIMIT);
-        cache.putResults("hsearch", normalized, hits);
-        return new Outcome(hits, false, elapsed(start), -1, queryVector.fromCache());
+        redis.run(() -> cache.putResults("hsearch", normalized, hits));
+        return new Outcome(hits, false, elapsed(start), -1, queryVector.fromCache(), redis.available());
+    }
+
+    private Outcome cacheHit(CacheAccess redis, String type, String normalized, List<SearchHit> hits, long start) {
+        redis.run(() -> store.increment(RedisKeys.STAT_CACHE_HITS, 1));
+        long secondsLeft = redis.call(() -> cache.secondsLeft(type, normalized), -1L);
+        return new Outcome(hits, true, elapsed(start), secondsLeft, true, redis.available());
+    }
+
+    private void record(CacheAccess redis, String type, String query) {
+        redis.run(() -> history.add(type, query));
+        redis.run(() -> store.increment(RedisKeys.searchCount(type), 1));
     }
 
     private record QueryVector(float[] values, boolean fromCache) {
     }
 
     /** Hämtar frågans vektor från Redis, eller från Ollama om den inte finns cachad. */
-    private QueryVector queryVector(String normalized) throws IOException, InterruptedException {
-        Optional<float[]> cached = cache.getVector(normalized);
+    private QueryVector queryVector(CacheAccess redis, String normalized) throws IOException, InterruptedException {
+        Optional<float[]> cached = redis.call(() -> cache.getVector(normalized), Optional.empty());
         if (cached.isPresent()) {
             return new QueryVector(cached.get(), true);
         }
         float[] vector = embeddings.embed(normalized);
-        cache.putVector(normalized, vector);
+        redis.run(() -> cache.putVector(normalized, vector));
         return new QueryVector(vector, false);
-    }
-
-    private void record(String type, String query) {
-        history.add(type, query);
-        redis.incr("stats:" + type + "_count");
     }
 
     /**
@@ -157,5 +178,38 @@ public class SearchService {
 
     private static long elapsed(long startNanos) {
         return (System.nanoTime() - startNanos) / 1_000_000;
+    }
+
+    /**
+     * Anropar Redis under en sökning. Svarar Redis inte på ett anrop hoppas resten av
+     * Redis-anropen i samma sökning över, så att användaren inte får vänta på flera
+     * timeouts. Sökningen fortsätter då direkt mot MongoDB.
+     */
+    private static final class CacheAccess {
+
+        private boolean failed;
+
+        <T> T call(Supplier<T> action, T fallback) {
+            if (failed) {
+                return fallback;
+            }
+            try {
+                return action.get();
+            } catch (StoreUnavailableException e) {
+                failed = true;
+                return fallback;
+            }
+        }
+
+        void run(Runnable action) {
+            call(() -> {
+                action.run();
+                return null;
+            }, null);
+        }
+
+        boolean available() {
+            return !failed;
+        }
     }
 }

@@ -1,7 +1,5 @@
 package se.grupp.nosqlsok.cache;
 
-import redis.clients.jedis.JedisPooled;
-
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -12,22 +10,21 @@ import java.util.List;
  */
 public class SearchHistory {
 
-    private static final String KEY = "history";
-    private static final int MAX_ENTRIES = 20;
+    public static final int MAX_ENTRIES = 20;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    private final JedisPooled redis;
+    private final KeyValueStore store;
 
-    public SearchHistory(JedisPooled redis) {
-        this.redis = redis;
+    public SearchHistory(KeyValueStore store) {
+        this.store = store;
     }
 
     public void add(String type, String query) {
-        redis.lpush(KEY, LocalDateTime.now().format(TIME) + "  " + type + ": " + query);
-        redis.ltrim(KEY, 0, MAX_ENTRIES - 1);
+        store.pushCapped(RedisKeys.HISTORY, LocalDateTime.now().format(TIME) + "  " + type + ": " + query,
+                MAX_ENTRIES);
     }
 
     public List<String> latest(int count) {
-        return redis.lrange(KEY, 0, count - 1);
+        return store.range(RedisKeys.HISTORY, count);
     }
 }

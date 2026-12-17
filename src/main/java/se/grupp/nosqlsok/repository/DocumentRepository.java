@@ -5,14 +5,18 @@ import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.IndexOptions;
 import com.mongodb.client.model.Indexes;
+import com.mongodb.client.model.Projections;
+import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.Updates;
 import org.bson.Document;
 import org.bson.types.ObjectId;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * Lagrar dokument och deras chunks i två samlingar:
@@ -33,6 +37,7 @@ public class DocumentRepository {
     private void createIndexes() {
         documents.createIndex(Indexes.ascending("path"), new IndexOptions().unique(true));
         documents.createIndex(Indexes.ascending("contentHash"));
+        documents.createIndex(Indexes.ascending("fileName"));
         chunks.createIndex(Indexes.ascending("documentId"));
         // Fulltextindex med svensk ordstamning, så att "kanal" även hittar "kanalerna"
         chunks.createIndex(Indexes.text("text"),
@@ -52,6 +57,31 @@ public class DocumentRepository {
 
     public long countChunks() {
         return chunks.countDocuments();
+    }
+
+    /** Alla dokument sorterade efter filnamn, utan själva texten (för kommandot "list"). */
+    public List<StoredDocument> listDocuments() {
+        List<StoredDocument> result = new ArrayList<>();
+        for (Document doc : documents.find()
+                .projection(Projections.exclude("content"))
+                .sort(Sorts.ascending("fileName"))) {
+            result.add(StoredDocument.from(doc));
+        }
+        return result;
+    }
+
+    /**
+     * Dokument med ett visst filnamn, utan hänsyn till stora och små bokstäver.
+     * Filändelsen kan utelämnas: "rom" hittar "rom.md" och "Reykjavik" hittar "reykjavik.txt".
+     * Namnet citeras med Pattern.quote, så att tecken som . och * inte tolkas som mönster.
+     */
+    public List<StoredDocument> findByFileName(String name) {
+        String regex = "^" + Pattern.quote(name.strip()) + "(\\.(txt|md))?$";
+        List<StoredDocument> result = new ArrayList<>();
+        for (Document doc : documents.find(Filters.regex("fileName", regex, "i")).sort(Sorts.ascending("path"))) {
+            result.add(StoredDocument.from(doc));
+        }
+        return result;
     }
 
     public Optional<Document> findByPath(String path) {
@@ -103,6 +133,15 @@ public class DocumentRepository {
         if (!chunkDocuments.isEmpty()) {
             chunks.insertMany(chunkDocuments);
         }
+    }
+
+    /** Visar "mapp/fil.txt" i stället för hela den absoluta sökvägen. */
+    public static String displayPath(String path) {
+        Path p = Path.of(path);
+        Path parent = p.getParent();
+        return parent == null || parent.getFileName() == null
+                ? p.getFileName().toString()
+                : parent.getFileName() + "/" + p.getFileName();
     }
 
     private static List<Double> toList(float[] vector) {

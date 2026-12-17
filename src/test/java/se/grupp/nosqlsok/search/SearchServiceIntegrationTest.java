@@ -6,6 +6,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import se.grupp.nosqlsok.IntegrationTestBase;
+import se.grupp.nosqlsok.cache.RedisKeys;
 import se.grupp.nosqlsok.cache.SearchCache;
 import se.grupp.nosqlsok.cache.SearchHistory;
 import se.grupp.nosqlsok.ingest.Chunker;
@@ -47,8 +48,8 @@ class SearchServiceIntegrationTest extends IntegrationTestBase {
         repository = new DocumentRepository(mongo.database());
         repository.deleteAll();
         redis.client().flushDB();
-        SearchCache cache = new SearchCache(redis.client(), 60);
-        new FileImporter(repository, new Chunker(150, 20), embeddings, redis.client(), cache)
+        SearchCache cache = new SearchCache(redis.store(), 60);
+        new FileImporter(repository, new Chunker(150, 20), embeddings, redis.store(), cache)
                 .importPath(dir.toString());
 
         vectorSearch = new VectorSearch(mongo.database());
@@ -62,7 +63,7 @@ class SearchServiceIntegrationTest extends IntegrationTestBase {
 
     private SearchService createService(double minScore) {
         return new SearchService(new FullTextSearch(mongo.database()), vectorSearch, embeddings,
-                new SearchCache(redis.client(), 60), new SearchHistory(redis.client()), redis.client(), minScore);
+                new SearchCache(redis.store(), 60), new SearchHistory(redis.store()), redis.store(), minScore);
     }
 
     @Test
@@ -122,7 +123,7 @@ class SearchServiceIntegrationTest extends IntegrationTestBase {
     @Test
     @DisplayName("Frågevektorn återanvänds från Redis när resultatcachen har tömts")
     void queryVectorIsReused() throws Exception {
-        SearchCache cache = new SearchCache(redis.client(), 60);
+        SearchCache cache = new SearchCache(redis.store(), 60);
         service.vector("var kan man se norrsken");
         cache.clearResults();
 
@@ -162,10 +163,10 @@ class SearchServiceIntegrationTest extends IntegrationTestBase {
         service.fullText("kanalerna");
         service.vector("var kan man se norrsken");
 
-        assertEquals(3, new SearchHistory(redis.client()).latest(10).size());
-        assertEquals("2", redis.client().get("stats:search_count"));
-        assertEquals("1", redis.client().get("stats:vsearch_count"));
-        assertEquals("1", redis.client().get("stats:cache_hits"));
-        assertEquals("2", redis.client().get("stats:cache_misses"));
+        assertEquals(3, new SearchHistory(redis.store()).latest(10).size());
+        assertEquals("2", redis.store().get(RedisKeys.searchCount("search")));
+        assertEquals("1", redis.store().get(RedisKeys.searchCount("vsearch")));
+        assertEquals("1", redis.store().get(RedisKeys.STAT_CACHE_HITS));
+        assertEquals("2", redis.store().get(RedisKeys.STAT_CACHE_MISSES));
     }
 }

@@ -23,10 +23,10 @@ public class HybridSearch {
     /** Antal kandidater som hämtas från varje sökning innan de slås ihop. */
     static final int CANDIDATES = 10;
 
-    private final FullTextSearch fullText;
-    private final VectorSearch vectorSearch;
+    private final TextSearcher fullText;
+    private final VectorSearcher vectorSearch;
 
-    public HybridSearch(FullTextSearch fullText, VectorSearch vectorSearch) {
+    public HybridSearch(TextSearcher fullText, VectorSearcher vectorSearch) {
         this.fullText = fullText;
         this.vectorSearch = vectorSearch;
     }

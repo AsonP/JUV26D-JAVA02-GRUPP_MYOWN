@@ -3,45 +3,42 @@ package se.grupp.nosqlsok.cache;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import redis.clients.jedis.JedisPooled;
-import redis.clients.jedis.params.ScanParams;
-import redis.clients.jedis.resps.ScanResult;
-import se.grupp.nosqlsok.ingest.Hasher;
 import se.grupp.nosqlsok.search.SearchHit;
 
 import java.util.List;
 import java.util.Optional;
 
 /**
- * Cache i Redis för sökresultat och frågevektorer.
+ * Cache för sökresultat och frågevektorer, se RedisKeys för nyckelnamnen.
  *
- * Nycklar:
- *   cache:search:<hash av frågan>   – fulltextresultat som JSON, TTL från .env
- *   cache:vsearch:<hash av frågan>  – vektorresultat som JSON, TTL från .env
- *   cache:hsearch:<hash av frågan>  – hybridresultat som JSON, TTL från .env
- *   cache:qvec:<hash av frågan>     – frågans embedding-vektor, TTL 24 timmar
- *
- * Frågan normaliseras innan den hashas, så "Kanaler " och "kanaler" delar cachepost.
- * Frågevektorn får längre livslängd eftersom den bara beror på frågan och modellen,
- * inte på vilka dokument som finns i databasen.
+ * Sökresultat får den livslängd som anges i .env (CACHE_TTL_SECONDS). Frågevektorer
+ * sparas i 24 timmar, eftersom de bara beror på frågan och modellen, inte på vilka
+ * dokument som finns i databasen. Resultaten sparas som JSON och inte som färdig
+ * text, så att utskriften kan ändras utan att cachen blir fel.
  */
 public class SearchCache {
 
-    private static final int VECTOR_TTL_SECONDS = 24 * 60 * 60;
+    public static final int VECTOR_TTL_SECONDS = 24 * 60 * 60;
+    public static final List<String> SEARCH_TYPES = List.of("search", "vsearch", "hsearch");
+
     private static final TypeReference<List<SearchHit>> HIT_LIST = new TypeReference<>() {
     };
 
-    private final JedisPooled redis;
+    private final KeyValueStore store;
     private final ObjectMapper json = new ObjectMapper();
     private final int resultTtlSeconds;
 
-    public SearchCache(JedisPooled redis, int resultTtlSeconds) {
-        this.redis = redis;
+    public SearchCache(KeyValueStore store, int resultTtlSeconds) {
+        this.store = store;
         this.resultTtlSeconds = resultTtlSeconds;
     }
 
+    public int resultTtlSeconds() {
+        return resultTtlSeconds;
+    }
+
     public Optional<List<SearchHit>> getResults(String type, String query) {
-        String value = redis.get(resultKey(type, query));
+        String value = store.get(RedisKeys.result(type, query));
         if (value == null) {
             return Optional.empty();
         }
@@ -53,20 +50,16 @@ public class SearchCache {
     }
 
     public void putResults(String type, String query, List<SearchHit> hits) {
-        try {
-            redis.setex(resultKey(type, query), resultTtlSeconds, json.writeValueAsString(hits));
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Kunde inte spara sökresultat som JSON", e);
-        }
+        store.setWithTtl(RedisKeys.result(type, query), toJson(hits), resultTtlSeconds);
     }
 
     /** Antal sekunder tills cacheposten försvinner. */
     public long secondsLeft(String type, String query) {
-        return redis.ttl(resultKey(type, query));
+        return store.secondsLeft(RedisKeys.result(type, query));
     }
 
     public Optional<float[]> getVector(String query) {
-        String value = redis.get(vectorKey(query));
+        String value = store.get(RedisKeys.queryVector(query));
         if (value == null) {
             return Optional.empty();
         }
@@ -78,11 +71,7 @@ public class SearchCache {
     }
 
     public void putVector(String query, float[] vector) {
-        try {
-            redis.setex(vectorKey(query), VECTOR_TTL_SECONDS, json.writeValueAsString(vector));
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Kunde inte spara vektor som JSON", e);
-        }
+        store.setWithTtl(RedisKeys.queryVector(query), toJson(vector), VECTOR_TTL_SECONDS);
     }
 
     /**
@@ -90,26 +79,50 @@ public class SearchCache {
      * inte visar gamla resultat. Frågevektorerna behålls eftersom de fortfarande stämmer.
      */
     public int clearResults() {
-        int removed = 0;
-        for (String pattern : List.of("cache:search:*", "cache:vsearch:*", "cache:hsearch:*")) {
-            String cursor = ScanParams.SCAN_POINTER_START;
-            ScanParams params = new ScanParams().match(pattern).count(100);
-            do {
-                ScanResult<String> page = redis.scan(cursor, params);
-                for (String key : page.getResult()) {
-                    removed += (int) redis.del(key);
-                }
-                cursor = page.getCursor();
-            } while (!ScanParams.SCAN_POINTER_START.equals(cursor));
+        return store.deleteMatching(RedisKeys.ALL_RESULTS);
+    }
+
+    /** Tar bort både sökresultat och frågevektorer, används av kommandot "cache clear". */
+    public int clearAll() {
+        return clearResults() + store.deleteMatching(RedisKeys.ALL_QUERY_VECTORS);
+    }
+
+    /** Översikt över vad som ligger i cachen just nu. */
+    public CacheInfo info() {
+        int search = store.countMatching(RedisKeys.resultsOfType("search"));
+        int vsearch = store.countMatching(RedisKeys.resultsOfType("vsearch"));
+        int hsearch = store.countMatching(RedisKeys.resultsOfType("hsearch"));
+        int vectors = store.countMatching(RedisKeys.ALL_QUERY_VECTORS);
+        long hits = counter(RedisKeys.STAT_CACHE_HITS);
+        long misses = counter(RedisKeys.STAT_CACHE_MISSES);
+        return new CacheInfo(search, vsearch, hsearch, vectors, resultTtlSeconds, VECTOR_TTL_SECONDS, hits, misses);
+    }
+
+    private long counter(String key) {
+        String value = store.get(key);
+        return value == null ? 0 : Long.parseLong(value);
+    }
+
+    private String toJson(Object value) {
+        try {
+            return json.writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Kunde inte göra om sökresultat till JSON", e);
         }
-        return removed;
     }
 
-    private static String resultKey(String type, String query) {
-        return "cache:" + type + ":" + Hasher.sha256(query);
-    }
+    /** Innehållet i cachen, för kommandot "cache". */
+    public record CacheInfo(int fullTextResults, int vectorResults, int hybridResults, int queryVectors,
+                            int resultTtlSeconds, int vectorTtlSeconds, long hits, long misses) {
 
-    private static String vectorKey(String query) {
-        return "cache:qvec:" + Hasher.sha256(query);
+        public int totalResults() {
+            return fullTextResults + vectorResults + hybridResults;
+        }
+
+        /** Andel cacheträffar i procent, eller -1 om inga sökningar gjorts. */
+        public long hitRatePercent() {
+            long total = hits + misses;
+            return total == 0 ? -1 : Math.round(100.0 * hits / total);
+        }
     }
 }

@@ -56,6 +56,9 @@ public abstract class IntegrationTestBase {
         if (redis != null) {
             redis.close();
         }
+        if (embeddings != null) {
+            embeddings.close();
+        }
     }
 
     private interface Check {

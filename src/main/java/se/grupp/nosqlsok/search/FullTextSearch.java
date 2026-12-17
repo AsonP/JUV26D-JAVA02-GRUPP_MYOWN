@@ -11,7 +11,7 @@ import java.util.List;
  * Fulltextsökning med MongoDB:s textindex (svensk ordstamning, se DocumentRepository).
  * Poängen (textScore) blir högre ju fler och ovanligare sökord som finns i chunken.
  */
-public class FullTextSearch {
+public class FullTextSearch implements TextSearcher {
 
     private final MongoCollection<Document> chunks;
 
@@ -19,6 +19,7 @@ public class FullTextSearch {
         this.chunks = database.getCollection("chunks");
     }
 
+    @Override
     public List<SearchHit> search(String query, int limit) {
         Document textScore = new Document("$meta", "textScore");
         List<SearchHit> hits = new ArrayList<>();
